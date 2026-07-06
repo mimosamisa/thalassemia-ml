@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Gender-Specific Thalassemia Screening from Routine Blood Counts"
+authors:
+  - family-names: "Maryam"
+    given-names: ""
+date-released: 2026-07-06
+license: MIT
+repository-code: "https://github.com/<your-username>/thalassemia-ml-portfolio"
+keywords:
+  - bioinformatics
+  - machine learning
+  - thalassemia
+  - hematology
+  - XGBoost
+  - SHAP

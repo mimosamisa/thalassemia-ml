@@ -1,0 +1,312 @@
+# Gender-Specific Thalassemia Screening from Routine Blood Counts
+
+A machine learning pipeline that screens for beta-thalassemia trait using
+only the numbers already sitting in a routine complete blood count (CBC):
+red blood cell count, hemoglobin, hematocrit, MCV, MCH, MCHC, and RDW. No
+genetic testing or hemoglobin electrophoresis required for the initial
+flag, just the CBC most labs already run.
+
+This project grew out of an internship I did on thalassemia screening at
+the [Biomisa Lab, NUST](https://sines.nust.edu.pk/biomisa-lab/). I can't
+publish the internship's actual patient data, trained models, or
+lab-specific clinical thresholds since I signed an NDA covering that
+work. What you'll find here instead is a from-scratch, open
+reimplementation of the same general approach: same feature engineering
+ideas, same modelling strategy, same evaluation philosophy, but trained
+and demonstrated entirely on synthetic data I generated myself. See the
+"What's real and what isn't" section below for the full breakdown.
+
+## Table of contents
+
+- [Background](#background)
+- [What this project does](#what-this-project-does)
+- [What's real and what isn't](#whats-real-and-what-isnt)
+- [Pipeline overview](#pipeline-overview)
+- [Repository structure](#repository-structure)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Results on synthetic data](#results-on-synthetic-data)
+- [Discrimination indices used, and where they come from](#discrimination-indices-used-and-where-they-come-from)
+- [Limitations](#limitations)
+- [Future improvements](#future-improvements)
+- [Acknowledgements](#acknowledgements)
+- [License](#license)
+
+## Background
+
+Beta-thalassemia trait and iron deficiency anemia both produce small,
+pale red blood cells (a "microcytic, hypochromic" picture on a CBC), and
+telling them apart matters: giving iron supplements to someone with
+thalassemia trait doesn't help and can occasionally do harm, while
+missing thalassemia trait in a couple planning a family has much bigger
+downstream consequences, since two carriers can have a child with a
+severe thalassemia syndrome. The gold standard for a definitive diagnosis
+is hemoglobin electrophoresis or HPLC, sometimes backed up by genetic
+testing, but that's a heavier lift than most primary care or antenatal
+clinics can run on everyone. Since the 1970s, hematologists have proposed
+a series of simple arithmetic formulas built from ordinary CBC values
+(the Mentzer index and its relatives) as a quick, cheap way to flag which
+patients are more likely to need that follow-up testing. This project
+treats those formulas as engineered features and asks whether a
+gradient-boosted tree model can combine them, along with the raw CBC
+values, more effectively than any single formula does on its own.
+
+## What this project does
+
+- Loads a CBC dataset with columns for gender, RBC, HB, HTO, MCV, MCH,
+  MCHC, RDW, and a thalassemia trait label.
+- Splits the data by gender and trains a separate model for each,
+  motivated by literature suggesting several of the discrimination
+  indices below perform differently in male versus female patients.
+- Engineers six published RBC discrimination indices as extra features.
+- Clips CBC values and index values to literature-informed reference
+  bounds, to limit the influence of outliers without deleting rows.
+- Tunes an XGBoost classifier per gender with grid search under
+  stratified cross-validation, optimizing for recall, since missing a
+  true trait carrier is generally costlier than a false alarm.
+- Picks a decision threshold that maximizes F1 on held-out data, rather
+  than using the default 0.5 cutoff.
+- Reports the metrics conventionally used to judge a screening test:
+  sensitivity, specificity, Youden's index, and likelihood ratios, in
+  addition to the usual accuracy, precision, recall, F1, and ROC AUC.
+- Explains model predictions with SHAP, so it's possible to see which
+  CBC values or indices are driving a given prediction rather than
+  treating the model as a black box.
+
+## What's real and what isn't
+
+Being upfront about this matters more to me than the repo looking
+impressive, so here's the honest breakdown.
+
+**Real and reused:**
+- The six discrimination index formulas (Mentzer, Shine and Lal, Green
+  and King, Srivastava, Sehgal, Ehsani). These are published clinical
+  formulas, not something I invented, and they're cited in full below.
+- The general modelling strategy: gender-split models, XGBoost with
+  grid search, threshold tuning by F1, and SHAP-based interpretation.
+  This mirrors the approach I used during the internship.
+- The evaluation metrics reported (sensitivity, specificity, Youden's
+  index, likelihood ratios) match what's conventionally reported for a
+  screening test in the hematology literature and match how I evaluated
+  the internship models.
+
+**Synthetic, not real:**
+- All data in `data/synthetic/` is generated by
+  `scripts/generate_synthetic_data.py` from parametric distributions. No
+  row corresponds to a real patient, and no summary statistic or value
+  was copied from the internship dataset.
+- The `.pkl` model files in `models/` are trained from scratch on that
+  synthetic data. They have not seen a single real patient record and
+  should not be used for anything beyond demonstrating the pipeline.
+- The figures in `figures/` (confusion matrices, SHAP plots) are
+  generated from those synthetic models and synthetic held-out data.
+- The generic CBC clipping bounds in
+  `src/clinical_reference_ranges.py` are broad, illustrative adult
+  reference intervals, not the specific population-tuned cutoffs used
+  during the internship.
+
+**Deliberately excluded:**
+- Any patient-level data, however anonymized.
+- The lab's specific, population-tuned clipping thresholds for raw CBC
+  values (as opposed to the published discrimination index cutoffs,
+  which are public and cited below).
+- Any internal report, figure, or performance number from the actual
+  internship project.
+
+## Pipeline overview
+
+```
+Raw CBC input (GENDER, RBC, HB, HTO, MCV, MCH, MCHC, RDW)
+        |
+        v
+Split by gender
+        |
+        v
+Hematological index generation
+  (Mentzer, Shine & Lal, Green & King, Srivastava, Sehgal, Ehsani)
+        |
+        v
+Reference-range clipping (outlier control, no rows dropped)
+        |
+        v
+XGBoost classifier, per gender
+  (grid search + stratified k-fold cross-validation)
+        |
+        v
+Threshold tuning (maximize F1 on held-out data)
+        |
+        v
+Evaluation
+  (accuracy, precision, recall, F1, ROC AUC,
+   sensitivity, specificity, Youden's index, likelihood ratios)
+        |
+        v
+SHAP explanations + confusion matrix
+        |
+        v
+Saved pipeline (.pkl) + saved threshold (.pkl)
+```
+
+## Repository structure
+
+```
+thalassemia-ml-portfolio/
+|
+├── README.md                 This file
+├── LICENSE                   MIT license
+├── requirements.txt          Pinned pip dependencies
+├── environment.yml           Conda environment definition
+├── .gitignore
+├── CITATION.cff              How to cite this repository
+├── CONTRIBUTING.md           Contribution guidelines
+├── CODE_OF_CONDUCT.md
+├── CHANGELOG.md
+├── data/
+│   ├── raw/                  Empty; real data is never committed here
+│   ├── processed/            Empty; would hold cleaned real data
+│   ├── synthetic/             Synthetic train/test CSVs used by this repo
+│   └── README.md              Explains the data policy for this repo
+├── src/
+│   ├── custom_transformers.py       Feature engineering + clipping transformers
+│   ├── clinical_reference_ranges.py Published cutoffs and generic reference ranges
+│   └── train_pipeline.py            Training, tuning, evaluation, SHAP, saving
+├── scripts/
+│   └── generate_synthetic_data.py   Synthetic CBC dataset generator
+├── notebooks/
+│   └── 01_pipeline_walkthrough.ipynb Step-by-step walkthrough with explanations
+├── figures/                   Confusion matrices and SHAP plots (from synthetic data)
+├── models/                    Trained pipelines and thresholds (from synthetic data)
+├── docs/                      Extra documentation, diagrams
+├── tests/                     Unit tests for the transformers
+└── examples/                  Minimal example scripts
+```
+
+Why these folders exist: `data/` separates raw, processed, and synthetic
+data so it's always clear what's safe to commit; `src/` holds importable,
+tested library code, while `scripts/` holds one-off runnable utilities;
+`notebooks/` is for narrative, exploratory walkthroughs rather than
+production logic; `figures/` and `models/` are generated artifacts, kept
+out of version control by default (see `.gitignore`) and regenerated by
+running the pipeline; `docs/` and `tests/` follow standard open source
+conventions so the project is easy for someone else to pick up.
+
+## Installation
+
+```bash
+git clone https://github.com/<your-username>/thalassemia-ml-portfolio.git
+cd thalassemia-ml-portfolio
+pip install -r requirements.txt
+```
+
+Or with conda:
+
+```bash
+conda env create -f environment.yml
+conda activate thalassemia-ml-portfolio
+```
+
+## Usage
+
+Generate the synthetic dataset (already included in `data/synthetic/`,
+but regeneratable):
+
+```bash
+python scripts/generate_synthetic_data.py
+```
+
+Train and evaluate both gender-specific models:
+
+```bash
+PYTHONPATH=src python src/train_pipeline.py
+```
+
+This writes confusion matrices and SHAP plots to `figures/`, and saves
+each trained pipeline and its decision threshold to `models/` as `.pkl`
+files. To use a saved pipeline for inference:
+
+```python
+import joblib
+
+pipeline = joblib.load("models/thalassemia_pipeline_male.pkl")
+threshold = joblib.load("models/thalassemia_threshold_male.pkl")
+
+# new_data is a DataFrame with columns RBC, HB, HTO, MCV, MCH, MCHC, RDW
+probability = pipeline.predict_proba(new_data)[:, 1]
+prediction = (probability >= threshold).astype(int)
+```
+
+## Results on synthetic data
+
+These numbers come from the bundled synthetic dataset and exist to show
+the pipeline works end to end. They say nothing about real-world
+diagnostic performance and should not be compared against numbers from
+any clinical study.
+
+| Model  | Accuracy | Precision | Recall | F1    | ROC AUC |
+|--------|----------|-----------|--------|-------|---------|
+| Male   | 0.97     | 0.97      | 0.92   | 0.94  | 0.96    |
+| Female | 0.91     | 0.93      | 0.78   | 0.85  | 0.89    |
+
+Confusion matrices and SHAP feature-effect plots for both models are in
+`figures/`.
+
+## Discrimination indices used, and where they come from
+
+| Index | Formula | Published cutoff used here | Source |
+|---|---|---|---|
+| Mentzer | MCV / RBC | 13.0 | Mentzer WC. Differentiation of iron deficiency from thalassaemia trait. Lancet. 1973;1(7808):882. |
+| Shine and Lal | MCV^2 x MCH / 100 | 1530.0 | Shine I, Lal S. A strategy to detect beta-thalassaemia minor. Lancet. 1977;1(8013):692-694. |
+| Green and King | MCV^2 x RDW / (HB x 100) | 65.0 | Green R, King R. A new red cell discriminant incorporating volume dispersion for differentiating iron deficiency anemia from thalassemia minor. Blood Cells. 1989;15(3):481-495. |
+| Srivastava | MCH / RBC | 3.8 | Srivastava PC, Bevington JM. Iron deficiency and beta thalassaemia trait. Acta Haematol. 1973;49(6):318-322. |
+| Sehgal | MCV^2 / RBC | 972.0 | Sehgal K, et al. Sehgal index and its comparison with Mentzer's index and Green and King index in assessment of peripheral blood smear with marked anisopoikilocytosis. Int J Res Med Sci. 2016. |
+| Ehsani | MCV - (10 x RBC) | 15.0 | Ehsani MA, Shahgholi E, Rahiminejad MS, Seighali F, Rashidi A. A New Index for Discrimination Between Iron Deficiency Anemia and Beta-Thalassemia Minor: Results in 284 Patients. Pakistan Journal of Biological Sciences. 2009;12:473-475. |
+
+The cutoffs above are used as reference clipping bounds in
+`src/clinical_reference_ranges.py`. XGBoost sees the raw index values
+too, so it isn't limited to a simple threshold rule; the cutoffs mainly
+guard against extreme outliers.
+
+## Limitations
+
+- All results reported here are on synthetic data and cannot be taken as
+  evidence of real diagnostic performance.
+- Beta-thalassemia trait and iron deficiency anemia are the main
+  conditions these indices were designed to separate; this pipeline does
+  not attempt to distinguish alpha-thalassemia, hemoglobin variants, or
+  other causes of microcytosis.
+- CBC-based screening is a triage tool, not a diagnosis. A positive flag
+  from this kind of model should always be followed by confirmatory
+  testing such as hemoglobin electrophoresis, HPLC, or genetic testing.
+- The synthetic data generator uses simplified, roughly literature-
+  informed distributions and does not capture the full complexity or
+  noise of real laboratory measurements.
+
+## Future improvements
+
+- Add SMOTE or class-weighting as an option for datasets with more
+  severe class imbalance than the synthetic set used here.
+- Extend the pipeline to multi-class classification (thalassemia trait
+  versus iron deficiency anemia versus normal) rather than binary
+  screening.
+- Add a small Streamlit or Gradio front end for interactive exploration
+  of the SHAP explanations.
+- Add property-based tests for the custom transformers.
+
+## Acknowledgements
+
+This project was inspired by an internship on thalassemia screening at
+the [Biomisa Lab, NUST](https://sines.nust.edu.pk/biomisa-lab/). No
+internship data, models, figures, or lab-specific findings are included
+here; see "What's real and what isn't" above for details. The
+discrimination index formulas are drawn from the published hematology
+literature cited in the table above.
+
+**Disclaimer**: this repository is an educational and portfolio project.
+It has not been clinically validated, contains no real patient data, and
+must not be used to make decisions about an actual patient. Anyone with
+questions about anemia or thalassemia should consult a qualified
+healthcare professional.
+
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE) for details.
